@@ -1,0 +1,22 @@
+Copyright (c) 2026 Multiplicity LLC. All rights reserved.
+
+This software and its source code are proprietary to Multiplicity LLC.
+No licence is granted to use, copy, modify, merge, publish, distribute,
+sublicense or sell copies of this software, in whole or in part, without the
+prior written permission of Multiplicity LLC.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+MULTIPLICITY LLC BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.
+
+Third-party material
+
+The above applies to the original work in this repository. It does not apply
+to third-party material, which remains under its own terms:
+
+- Basemap data in public/base/ is derived from Natural Earth
+  (naturalearthdata.com), which is in the public domain.
+- Dependencies installed from npm (MapLibre GL JS, React, zustand, Vite and
+  others) are distributed under their own licences; see each package.

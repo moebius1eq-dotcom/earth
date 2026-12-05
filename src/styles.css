@@ -1,0 +1,1234 @@
+/*
+ * App chrome. The globe (WebGL) is the page; everything here floats above it.
+ *
+ * Rules of the house:
+ *  - colours only through the custom properties below (status colours come from
+ *    src/globe/theme.ts via inline style, never from this file);
+ *  - type scale 12 / 13 / 15 / 20;
+ *  - no continuously running animation: an idle app must cost no CPU.
+ */
+
+/* ------------------------------------------------------------------ tokens */
+
+:root {
+  --font: system-ui, -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+
+  /* Keep in sync with GAP / TOPBAR_H in src/ui/layout.ts (the camera uses the same numbers). */
+  --gap: 12px;
+  --topbar-h: 48px;
+
+  --r-panel: 14px;
+  --r-ctl: 10px;
+  --r-row: 8px;
+
+  /* Size of icon buttons; grows to a finger-sized target on touch screens. */
+  --hit: 36px;
+
+  --dur: 200ms;
+  --dur-fast: 160ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  --sa-t: env(safe-area-inset-top, 0px);
+  --sa-r: env(safe-area-inset-right, 0px);
+  --sa-b: env(safe-area-inset-bottom, 0px);
+  --sa-l: env(safe-area-inset-left, 0px);
+
+  /* Set per layout by App.tsx; defaults keep the CSS valid before React renders. */
+  --sidebar-w: 320px;
+  --panel-w: 400px;
+  --sheet-h: 0px;
+  --offset-left: 0px;
+  --offset-right: 0px;
+  --offset-bottom: 0px;
+}
+
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --page: #05070a;
+  --panel: rgba(16, 21, 28, 0.82);
+  /* Popovers sit on top of other panels, where a second backdrop blur cannot work: nearly opaque instead. */
+  --popover: rgba(18, 23, 31, 0.97);
+  --border: rgba(255, 255, 255, 0.07);
+  --text: #e6ebf2;
+  --text-2: #97a3b3;
+  --text-3: #647082;
+  --accent: #5cb6ff;
+  --accent-text: #5cb6ff;
+  --accent-soft: rgba(92, 182, 255, 0.14);
+  --accent-line: rgba(92, 182, 255, 0.4);
+  --hover: rgba(255, 255, 255, 0.06);
+  --active: rgba(255, 255, 255, 0.1);
+  --danger: #ff5f5f;
+  --shadow: 0 10px 36px rgba(0, 0, 0, 0.42);
+  --readout-bg: rgba(5, 7, 10, 0.5);
+  --scrim: rgba(0, 0, 0, 0.45);
+  --scroll-thumb: rgba(255, 255, 255, 0.16);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --page: #f3f5f8;
+  --panel: rgba(255, 255, 255, 0.86);
+  --popover: rgba(255, 255, 255, 0.98);
+  --border: rgba(11, 16, 23, 0.08);
+  --text: #131a22;
+  --text-2: #55606e;
+  --text-3: #6b7684;
+  --accent: #1f7fd6;
+  /* The accent itself is a little too light for 12px text on white; links use a darker step. */
+  --accent-text: #1667b3;
+  --accent-soft: rgba(31, 127, 214, 0.1);
+  --accent-line: rgba(31, 127, 214, 0.38);
+  --hover: rgba(11, 16, 23, 0.05);
+  --active: rgba(11, 16, 23, 0.09);
+  --danger: #c93434;
+  --shadow: 0 10px 32px rgba(23, 35, 52, 0.14);
+  --readout-bg: rgba(243, 245, 248, 0.72);
+  --scrim: rgba(19, 26, 34, 0.28);
+  --scroll-thumb: rgba(11, 16, 23, 0.2);
+}
+
+@media (pointer: coarse) {
+  :root {
+    --hit: 44px;
+  }
+}
+
+/* -------------------------------------------------------------------- base */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  /* The page itself never pans or pinch-zooms: those gestures belong to the globe.
+     Scrollable lists opt back in with pan-y (see .scroll). */
+  touch-action: none;
+}
+
+body {
+  background: var(--page);
+  color: var(--text);
+  font: 13px/1.45 var(--font);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  /* Chrome is not text; only the detail panel is selectable. */
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: none;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+
+button {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+h2,
+h3,
+p,
+dl,
+dd,
+ul {
+  margin: 0;
+  padding: 0;
+}
+
+ul {
+  list-style: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--accent-line);
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.muted {
+  color: var(--text-2);
+}
+
+/* A scrollable region: keeps its own vertical pan and never chains the scroll to the page. */
+.scroll {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
+
+/* --------------------------------------------------------------------- app */
+
+.app {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}
+
+.app[data-narrow='true'] {
+  --gap: 8px;
+}
+
+.globe {
+  position: absolute;
+  inset: 0;
+  background: var(--page);
+  touch-action: none;
+}
+
+/* Sized with width/height, not inset: MapLibre's stylesheet sets `position: relative` on its container. */
+.globe > .globe-stage {
+  width: 100%;
+  height: 100%;
+}
+
+.globe canvas {
+  touch-action: none;
+}
+
+.globe canvas:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Shared surface of every floating piece. */
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-panel);
+  box-shadow: var(--shadow);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  backdrop-filter: blur(18px) saturate(1.2);
+}
+
+/* ----------------------------------------------------------------- buttons */
+
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--hit);
+  height: var(--hit);
+  border-radius: var(--r-ctl);
+  color: var(--text-2);
+  transition:
+    background-color 120ms ease-out,
+    color 120ms ease-out;
+}
+
+.text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--r-row);
+  color: var(--text-2);
+  font-size: 12px;
+  transition:
+    background-color 120ms ease-out,
+    color 120ms ease-out;
+}
+
+.link-btn {
+  padding: 4px 6px;
+  border-radius: 6px;
+  color: var(--accent-text);
+  font-size: 12px;
+  text-align: right;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-ctl);
+  font-size: 13px;
+  font-weight: 500;
+  transition: background-color 120ms ease-out;
+}
+
+.btn-primary {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+@media (hover: hover) {
+  .icon-btn:not(:disabled):hover,
+  .text-btn:not(:disabled):hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+
+  .link-btn:hover {
+    text-decoration: underline;
+  }
+
+  .btn:hover {
+    background: var(--hover);
+  }
+
+  .btn-primary:hover {
+    background: var(--accent-line);
+  }
+}
+
+.icon-btn:not(:disabled):active,
+.text-btn:not(:disabled):active,
+.btn:active {
+  background: var(--active);
+  color: var(--text);
+}
+
+@media (pointer: coarse) {
+  .text-btn {
+    height: 36px;
+  }
+
+  .btn {
+    height: 44px;
+  }
+}
+
+/* -------------------------------------------------------------- shared rows */
+
+.status-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.row-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 44px;
+  padding: 0 10px;
+  border-radius: var(--r-row);
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .row-btn:hover {
+    background: var(--hover);
+  }
+}
+
+.row-btn:active {
+  background: var(--active);
+}
+
+.row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.row-title,
+.row-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row-title {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.row-sub {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.row-sub:empty {
+  display: none;
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 28px 16px;
+  color: var(--text-2);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* ------------------------------------------------------------------ topbar */
+
+.topbar {
+  position: absolute;
+  z-index: 30;
+  top: calc(var(--gap) + var(--sa-t));
+  left: calc(var(--gap) + var(--sa-l));
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: var(--sidebar-w);
+  height: var(--topbar-h);
+  padding: 0 6px;
+}
+
+.app[data-narrow='true'] .topbar {
+  right: calc(var(--gap) + var(--sa-r));
+  width: auto;
+}
+
+.brand {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  margin-right: 2px;
+  color: var(--text);
+}
+
+.search {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 4px 0 8px;
+  border-radius: var(--r-ctl);
+  transition: background-color 120ms ease-out;
+}
+
+.search:focus-within {
+  background: var(--hover);
+}
+
+/* The field's focus ring is drawn on its wrapper, so it encloses the icon and the clear button. */
+.search:has(.search-input:focus-visible) {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.search-icon {
+  display: grid;
+  flex: none;
+  color: var(--text-3);
+}
+
+.search-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  font-size: 15px;
+  text-overflow: ellipsis;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* Secondary, not tertiary: the placeholder is real text and has to stay readable in both themes. */
+.search-input::placeholder {
+  color: var(--text-2);
+  opacity: 1;
+}
+
+.search-clear {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+.search-hint {
+  flex: none;
+  margin-right: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text-2);
+  font: 12px/1.5 var(--font);
+}
+
+@media (pointer: coarse) {
+  /* iOS zooms the page when a focused field is smaller than 16px. */
+  .search-input {
+    font-size: 16px;
+  }
+
+  .search-hint {
+    display: none;
+  }
+
+  .search-clear {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+.search-pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  width: max(100%, 360px);
+  max-width: calc(100vw - 2 * var(--gap));
+  max-height: min(64vh, 560px);
+  padding: 6px;
+  overflow: hidden;
+  background: var(--popover);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  animation: pop-in var(--dur-fast) var(--ease);
+}
+
+.app[data-narrow='true'] .search-pop {
+  width: 100%;
+}
+
+.search-meta {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  padding: 0 4px 4px 8px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.search-list {
+  flex: 1;
+  min-height: 0;
+}
+
+.search-row[aria-selected='true'] {
+  background: var(--active);
+}
+
+.search-more {
+  flex: none;
+  padding: 8px 8px 4px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+/* ----------------------------------------------------------------- sidebar */
+
+.sidebar {
+  position: absolute;
+  z-index: 20;
+  top: calc(var(--gap) + var(--topbar-h) + 8px + var(--sa-t));
+  bottom: calc(var(--gap) + var(--sa-b));
+  left: calc(var(--gap) + var(--sa-l));
+  display: flex;
+  flex-direction: column;
+  width: var(--sidebar-w);
+  overflow: hidden;
+  transition:
+    transform var(--dur) var(--ease),
+    opacity var(--dur) var(--ease),
+    visibility 0s linear 0s;
+}
+
+/* `visibility` flips only after the slide-out has finished, so the exit is animated too. */
+.sidebar[data-open='false'] {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(calc(-100% - 2 * var(--gap)));
+  transition:
+    transform var(--dur) var(--ease),
+    opacity var(--dur) var(--ease),
+    visibility 0s linear var(--dur);
+}
+
+.app[data-narrow='true'] .sidebar {
+  z-index: 50;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  padding: var(--sa-t) 0 var(--sa-b) var(--sa-l);
+  border-left: 0;
+  border-radius: 0 var(--r-panel) var(--r-panel) 0;
+}
+
+.app[data-narrow='true'] .sidebar[data-open='false'] {
+  opacity: 1;
+  transform: translateX(-100%);
+}
+
+.scrim {
+  position: absolute;
+  z-index: 45;
+  inset: 0;
+  background: var(--scrim);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur) var(--ease);
+}
+
+.scrim[data-open='true'] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sidebar-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 8px 2px 14px;
+}
+
+.sidebar-title {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.sidebar-count {
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.chips {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 12px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text);
+  font-size: 12px;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out;
+}
+
+.chip-count {
+  color: var(--text-2);
+}
+
+.chip[aria-pressed='true'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+@media (hover: hover) {
+  .chip[aria-pressed='false']:hover {
+    background: var(--hover);
+  }
+}
+
+@media (pointer: coarse) {
+  .chip {
+    height: 34px;
+    padding: 0 12px;
+  }
+}
+
+/* Virtual list: a scroller, a sizer as tall as all rows, and the few rows that are on screen. */
+.vlist {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  contain: layout paint style;
+}
+
+.vlist-sizer {
+  position: relative;
+  width: 100%;
+}
+
+.vlist-row {
+  position: absolute;
+  right: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+}
+
+.group-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+}
+
+.group-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 8px 0 6px;
+  border-radius: var(--r-row);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+}
+
+@media (hover: hover) {
+  .group-toggle:hover {
+    background: var(--hover);
+  }
+}
+
+.group-chevron {
+  flex: none;
+  color: var(--text-2);
+  transition: transform var(--dur-fast) var(--ease);
+}
+
+.group-toggle[aria-expanded='false'] .group-chevron {
+  transform: rotate(-90deg);
+}
+
+.group-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.group-count {
+  flex: none;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.project-row {
+  padding-left: 16px;
+}
+
+.project-row[aria-current='true'] {
+  background: var(--accent-soft);
+}
+
+/* ------------------------------------------------------------ detail panel */
+
+.detail {
+  position: absolute;
+  z-index: 20;
+  top: calc(var(--gap) + var(--sa-t));
+  right: calc(var(--gap) + var(--sa-r));
+  display: flex;
+  flex-direction: column;
+  width: var(--panel-w);
+  max-height: calc(100% - 2 * var(--gap) - var(--sa-t) - var(--sa-b));
+  overflow: hidden;
+  transition:
+    transform var(--dur) var(--ease),
+    opacity var(--dur) var(--ease),
+    visibility 0s linear 0s;
+}
+
+.detail[data-open='false'] {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(calc(100% + 2 * var(--gap)));
+  transition:
+    transform var(--dur) var(--ease),
+    opacity var(--dur) var(--ease),
+    visibility 0s linear var(--dur);
+}
+
+/* Phone: a bottom sheet of fixed height (about 60% of the screen, decided in layout.ts so the
+   camera knows the covered area before the sheet opens). */
+.app[data-narrow='true'] .detail {
+  top: auto;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: auto;
+  height: var(--sheet-h);
+  max-height: none;
+  padding-bottom: var(--sa-b);
+  border-bottom: 0;
+  border-radius: var(--r-panel) var(--r-panel) 0 0;
+}
+
+.app[data-narrow='true'] .detail[data-open='false'] {
+  opacity: 1;
+  transform: translateY(100%);
+}
+
+.detail-head {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px 10px 8px 18px;
+}
+
+.detail-titles {
+  flex: 1;
+  min-width: 0;
+  padding-top: 4px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.detail-title {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.detail-subtitle {
+  margin-top: 2px;
+  color: var(--text-2);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.detail-body {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 18px 16px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.detail-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--hover);
+  font-size: 12px;
+}
+
+.pill-plain {
+  color: var(--text-2);
+}
+
+.detail-summary {
+  margin-bottom: 16px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+/* Definition grid: label above value, two columns. */
+.facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+}
+
+.fact {
+  min-width: 0;
+}
+
+.fact dt {
+  margin-bottom: 2px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.fact dd {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.detail-section {
+  margin: 18px 0 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.detail-foot {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  padding: 10px 18px 14px;
+  border-top: 1px solid var(--border);
+}
+
+/* ---------------------------------------------------------------- controls */
+
+.controls {
+  position: absolute;
+  z-index: 10;
+  right: calc(var(--gap) + var(--sa-r));
+  bottom: calc(var(--gap) + var(--sa-b));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  /* Moves out of the way of the detail panel / bottom sheet; a transform keeps that on the compositor. */
+  transform: translate(calc(-1 * var(--offset-right)), calc(-1 * var(--offset-bottom)));
+  transition: transform var(--dur) var(--ease);
+}
+
+.control-group {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--r-ctl);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  backdrop-filter: blur(18px) saturate(1.2);
+}
+
+.control-group .icon-btn {
+  border-radius: 0;
+}
+
+.control-group .icon-btn + .icon-btn {
+  border-top: 1px solid var(--border);
+}
+
+/* The group clips its children, so the ring is drawn inside the button. */
+.control-group .icon-btn:focus-visible {
+  outline-offset: -2px;
+}
+
+.compass-needle {
+  display: grid;
+}
+
+/* North-up: nothing to reset, so the compass steps back. Rotated: it becomes the accent. */
+.compass[data-quiet='true'] {
+  color: var(--text-3);
+}
+
+.compass[data-quiet='false'] {
+  color: var(--accent);
+}
+
+/* Phones zoom by pinching; the buttons would only take space next to the bottom sheet. */
+.app[data-narrow='true'] .control-zoom {
+  display: none;
+}
+
+/* ----------------------------------------------------------------- readout */
+
+.readout {
+  position: absolute;
+  z-index: 10;
+  bottom: calc(var(--gap) + var(--sa-b));
+  left: calc(var(--gap) + var(--sa-l));
+  display: flex;
+  align-items: center;
+  max-width: calc(100% - 2 * var(--gap) - var(--hit) - 16px);
+  padding: 4px 10px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--readout-bg);
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateX(var(--offset-left));
+  transition:
+    transform var(--dur) var(--ease),
+    opacity var(--dur) var(--ease);
+}
+
+.readout > span + span {
+  margin-left: 10px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
+}
+
+.readout-view:empty {
+  display: none;
+}
+
+.app[data-narrow='true'] .readout-counts {
+  display: none;
+}
+
+.app[data-narrow='true'] .readout > span + span {
+  margin-left: 0;
+  padding-left: 0;
+  border-left: 0;
+}
+
+/* The bottom sheet covers this corner on phones. */
+.app[data-narrow='true'][data-panel-open='true'] .readout {
+  opacity: 0;
+}
+
+/* ----------------------------------------------------------------- tooltip */
+
+.tooltip {
+  position: absolute;
+  z-index: 15;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.tooltip-card {
+  position: absolute;
+  bottom: 14px;
+  left: 0;
+  max-width: 240px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-ctl);
+  background: var(--popover);
+  box-shadow: var(--shadow);
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.tooltip[data-below='true'] .tooltip-card {
+  top: 14px;
+  bottom: auto;
+}
+
+.tooltip-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.tooltip-name > span:last-child,
+.tooltip-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tooltip-sub {
+  padding-left: 16px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.tooltip-sub:empty {
+  display: none;
+}
+
+/* Touch screens have no hover; a tap opens the panel instead. */
+@media (hover: none) {
+  .tooltip {
+    display: none;
+  }
+}
+
+/* --------------------------------------------------------- cluster popover */
+
+.cluster-pop {
+  position: absolute;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  overflow: hidden;
+  outline: none;
+  background: var(--popover);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  animation: pop-in var(--dur-fast) var(--ease);
+}
+
+.cluster-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+/* ------------------------------------------------------------- status chip */
+
+.status-chip {
+  position: absolute;
+  z-index: 35;
+  top: calc(var(--gap) + var(--sa-t) + (var(--topbar-h) - 32px) / 2);
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.status-chip[data-kind='error'] {
+  color: var(--text);
+}
+
+/* The retry button brings its own padding. */
+.status-chip[data-kind='error']:has(.text-btn) {
+  padding-right: 4px;
+}
+
+.status-chip[data-kind='error']::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+
+.status-chip .text-btn {
+  height: 24px;
+  border-radius: 999px;
+  color: var(--accent-text);
+}
+
+/* The top bar spans the whole width on phones; sit below it. */
+.app[data-narrow='true'] .status-chip {
+  top: calc(var(--gap) + var(--sa-t) + var(--topbar-h) + 8px);
+}
+
+/* ------------------------------------------------------------------ motion */
+
+/* One-shot entrance for popovers; nothing here loops. */
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+  }
+}
+
+/* Without a globe (no WebGL) there is nothing to locate on. */
+.app[data-globe='off'] .group-locate,
+.app[data-globe='off'] .detail-foot {
+  display: none;
+}
+
+/* Shown by the error boundary in place of the whole interface. */
+.crash {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+}
+
+.crash-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.crash-text {
+  margin: 0 0 8px;
+  opacity: 0.7;
+}
+
+.detail-foot-note {
+  font-size: 12.5px;
+  opacity: 0.65;
+}

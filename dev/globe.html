@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Globe bench</title>
+    <style>html,body{margin:0;height:100%;background:#05070a;overflow:hidden}#g{position:fixed;inset:0}</style>
+  </head>
+  <body>
+    <div id="g"></div>
+    <script>
+      // ?pinch=1 pretends to be Safari so the gesture-event pinch path can be exercised in any browser.
+      if (new URLSearchParams(location.search).has('pinch') && !('GestureEvent' in window)) window.GestureEvent = function () {};
+    </script>
+    <script type="module" src="./globe.ts"></script>
+  </body>
+</html>

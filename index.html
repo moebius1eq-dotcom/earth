@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#05070a" />
+    <title>Earth · 项目地球</title>
+    <script>
+      // Apply the remembered theme before first paint so a light-theme user never sees a dark flash.
+      // Key must match src/state/persist.ts.
+      try {
+        if (localStorage.getItem('earth.theme') === 'light') {
+          document.documentElement.dataset.theme = 'light';
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#f3f5f8');
+        }
+      } catch (e) {
+        /* storage unavailable: stay on the dark default */
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
